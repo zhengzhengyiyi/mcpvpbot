@@ -83,7 +83,14 @@ public class PvpBot implements ModInitializer {
 		botAIs.removeIf(ai -> ai.getBot() == null || !ai.getBot().isAlive());
 		fakePlayers.removeIf(fp -> fp == null || !fp.isAlive());
 		for (BotAI ai : botAIs) {
-			ai.tick(server);
+			try {
+				ai.tick(server);
+			} catch (Throwable t) {
+				// One bot's exception must not freeze every bot after it
+				// in this loop - log it and keep ticking the rest.
+				EntityPlayerMPFake fp = ai.getBot();
+				LOGGER.error("Bot AI tick failed for {}", fp == null ? "<dead>" : fp.getName().getString(), t);
+			}
 		}
 	}
 
@@ -176,7 +183,7 @@ public class PvpBot implements ModInitializer {
 					net.minecraft.server.command.CommandManager.argument("type", com.mojang.brigadier.arguments.StringArgumentType.word())
 						.suggests((context, builder) -> {
 							builder.suggest("smp");
-							// TODO builder.suggest("mace");
+							builder.suggest("mace");
 							builder.suggest("crystal");
 							builder.suggest("netherite");
 							builder.suggest("cart");
@@ -258,9 +265,9 @@ public class PvpBot implements ModInitializer {
 		String type = com.mojang.brigadier.arguments.StringArgumentType.getString(context, "type");
 		
 		// Validate the type
-		if (!type.equals("smp") && !type.equals("crystal") && !type.equals("netherite") && !type.equals("cart")) {
+		if (!type.equals("smp") && !type.equals("mace") && !type.equals("crystal") && !type.equals("netherite") && !type.equals("cart")) {
 			context.getSource().sendFeedback(() -> 
-				Text.literal("Invalid type! Must be: smp, netherite, crystal, or cart"),
+				Text.literal("Invalid type! Must be: smp, mace, netherite, crystal, or cart"),
 				false
 			);
 			return 0;
@@ -292,9 +299,9 @@ public class PvpBot implements ModInitializer {
 		MinecraftServer server = context.getSource().getServer();
 
 		// Validate the type
-		if (!type.equals("smp") && !type.equals("netherite") && !type.equals("crystal") && !type.equals("cart")) {
+		if (!type.equals("smp") && !type.equals("mace") && !type.equals("netherite") && !type.equals("crystal") && !type.equals("cart")) {
 			context.getSource().sendFeedback(() -> 
-				Text.literal("Invalid type! Must be: smp, netherite, crystal, or cart"),
+				Text.literal("Invalid type! Must be: smp, mace, netherite, crystal, or cart"),
 				false
 			);
 			return 0;

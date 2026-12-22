@@ -71,6 +71,10 @@ public class BotCombat implements CombatBehavior {
     }
     
     public void attack(ServerPlayerEntity target, double distance) {
+        if (botType.equals("crystal") && crystalAction != null) {
+            crystalAction.runQueuedActions();
+        }
+
         if (target == null || !target.isAlive()) {
             return;
         }

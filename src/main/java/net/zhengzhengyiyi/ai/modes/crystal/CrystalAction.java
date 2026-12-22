@@ -65,6 +65,24 @@ public class CrystalAction {
     private boolean dTabActive = false;
     private int dTabCooldown = 0;
 
+    // Actions planned this tick are stored here and executed on the next tick
+    private final List<Runnable> nextTickActions = new ArrayList<>();
+
+    private void queueNextTick(Runnable action) {
+        nextTickActions.add(action);
+    }
+
+    public void runQueuedActions() {
+        if (nextTickActions.isEmpty()) {
+            return;
+        }
+        List<Runnable> actions = new ArrayList<>(nextTickActions);
+        nextTickActions.clear();
+        for (Runnable action : actions) {
+            action.run();
+        }
+    }
+
     public CrystalAction(EntityPlayerMPFake bot) {
         this.bot = bot;
     }
@@ -133,6 +151,8 @@ public class CrystalAction {
      * Main tick method for combat actions - called every tick
      */
     public void performCombat(ServerPlayerEntity target, double distance) {
+        runQueuedActions();
+
         if (target == null || !target.isAlive() || target.isSpectator()) {
             return;
         }
@@ -224,21 +244,29 @@ public class CrystalAction {
             for (int i = 0; i < 36; i++) {
                 ItemStack stack = bot.getInventory().getStack(i);
                 if (stack != null && stack.getItem() == Items.TOTEM_OF_UNDYING && stack.getCount() > 0) {
-                    ItemStack toMove = new ItemStack(Items.TOTEM_OF_UNDYING, 1);
-                    bot.equipStack(EquipmentSlot.OFFHAND, toMove);
-                    if (stack.getCount() > 1) {
-                        bot.getInventory().setStack(i, new ItemStack(stack.getItem(), stack.getCount() - 1));
-                    } else {
-                        bot.getInventory().setStack(i, ItemStack.EMPTY);
-                    }
-                    LOGGER.info("Moved totem from inventory slot {} to offhand for bot {}", i, bot.getName().getString());
+                    final int slot = i;
                     totemCooldown = 4;
+                    queueNextTick(() -> moveTotemToOffhand(slot));
                     break;
                 }
             }
         }
     }
-    
+
+    private void moveTotemToOffhand(int slot) {
+        ItemStack stack = bot.getInventory().getStack(slot);
+        if (stack.getItem() != Items.TOTEM_OF_UNDYING || stack.getCount() <= 0) {
+            return;
+        }
+        bot.equipStack(EquipmentSlot.OFFHAND, new ItemStack(Items.TOTEM_OF_UNDYING, 1));
+        if (stack.getCount() > 1) {
+            bot.getInventory().setStack(slot, new ItemStack(stack.getItem(), stack.getCount() - 1));
+        } else {
+            bot.getInventory().setStack(slot, ItemStack.EMPTY);
+        }
+        LOGGER.info("Moved totem from inventory slot {} to offhand for bot {}", slot, bot.getName().getString());
+    }
+
     private void handlePearlUsage(EntityPlayerMPFake bot, double horizontalDistance) {
         ItemStack pearls = bot.getInventory().getStack(8);
         boolean hasPearls = pearls.getItem() == Items.ENDER_PEARL && pearls.getCount() > 0;
@@ -274,7 +302,7 @@ public class CrystalAction {
         bot.setPitch(0.0f);
         
         // LOGGER.info("Crystal bot throwing ender pearl (anchor fallback)");
-        bot.interactionManager.interactItem(bot, bot.getEntityWorld(), pearls, Hand.MAIN_HAND);
+        queueNextTick(() -> bot.interactionManager.interactItem(bot, bot.getEntityWorld(), pearls, Hand.MAIN_HAND));
         pearlCooldown = 0;
     }
     
@@ -315,12 +343,14 @@ public class CrystalAction {
             
             if (bot.getEntityWorld().getBlockState(placePos).getBlock() == Blocks.OBSIDIAN) {
                 LOGGER.info("Crystal - spamming crystal on existing obsidian at: {}", placePos);
-                placeCrystalOnExistingObsidian(placePos, target);
+                final BlockPos crystalTarget = placePos;
+                queueNextTick(() -> placeCrystalOnExistingObsidian(crystalTarget, target));
                 lastCrystalObsidianPos = placePos;
                 crystalCooldown = 2;
             } else {
                 LOGGER.info("Crystal - placing new obsidian at: {}", placePos);
-                placeObsidianAndCrystal(placePos);
+                final BlockPos obsidianTarget = placePos;
+                queueNextTick(() -> placeObsidianAndCrystal(obsidianTarget));
                 lastCrystalObsidianPos = placePos;
                 crystalCooldown = 2;
             }
@@ -337,18 +367,20 @@ public class CrystalAction {
         if (distance <= 3.0 && attackCooldown == 0 && sameHeight) {
             ItemStack sword = bot.getInventory().getStack(0);
             if (sword.getItem() == Items.NETHERITE_SWORD) {
-                if (bot.getInventory().getSelectedSlot() != 0) {
-                    bot.getInventory().setSelectedSlot(0);
-                }
-                
-                bot.setSprinting(true);
-                bot.setPitch(-30.0f);
-                
-                LOGGER.info("Crystal - sprint knockback hit (targetY: {}, botY: {}, targetBlockY: {}, botBlockY: {})", targetY, botY, targetBlockY, botBlockY);
-                
-                bot.attack(target);
                 attackCooldown = 1;
-                bot.setSprinting(true);
+                LOGGER.info("Crystal - sprint knockback hit (targetY: {}, botY: {}, targetBlockY: {}, botBlockY: {})", targetY, botY, targetBlockY, botBlockY);
+                queueNextTick(() -> {
+                    if (bot.getInventory().getStack(0).getItem() != Items.NETHERITE_SWORD) {
+                        return;
+                    }
+                    if (bot.getInventory().getSelectedSlot() != 0) {
+                        bot.getInventory().setSelectedSlot(0);
+                    }
+                    bot.setSprinting(true);
+                    bot.setPitch(-30.0f);
+                    bot.attack(target);
+                    bot.setSprinting(true);
+                });
             }
         }
     }
@@ -479,19 +511,22 @@ public class CrystalAction {
                     }
                 }
 
-                placeAnchor();
+                BlockPos pos = anchorPos;
+                queueNextTick(() -> placeAnchor(pos));
                 anchorStep = AnchorStep.CHARGE;
                 LOGGER.info("Anchor sequence: placed anchor at {}", anchorPos);
                 break;
 
             case CHARGE:
-                chargeAnchor();
+                BlockPos chargePos = anchorPos;
+                queueNextTick(() -> chargeAnchor(chargePos));
                 anchorStep = AnchorStep.EXPLODE;
                 LOGGER.info("Anchor sequence: charged anchor at {}", anchorPos);
                 break;
 
             case EXPLODE:
-                explodeAnchor();
+                BlockPos explodePos = anchorPos;
+                queueNextTick(() -> explodeAnchor(explodePos));
                 anchorStep = AnchorStep.IDLE;
                 anchorPos = null;
                 LOGGER.info("Anchor sequence complete");
@@ -608,8 +643,10 @@ public class CrystalAction {
             bot.setPitch(aimPitch);
             
             ItemStack glowstoneItem = bot.getInventory().getStack(4);
-            bot.interactionManager.interactBlock(bot, world, glowstoneItem, Hand.MAIN_HAND, 
-                new BlockHitResult(closestAnchor.toCenterPos(), Direction.UP, closestAnchor, false));
+            final BlockPos chargeTarget = closestAnchor;
+            final ItemStack glowstone = glowstoneItem;
+            queueNextTick(() -> bot.interactionManager.interactBlock(bot, world, glowstone, Hand.MAIN_HAND,
+                new BlockHitResult(chargeTarget.toCenterPos(), Direction.UP, chargeTarget, false)));
             LOGGER.info("Crystal bot charged existing anchor at {} (in search box)", closestAnchor);
             anchorCooldown = 1;
             return true;
@@ -627,21 +664,23 @@ public class CrystalAction {
             bot.setPitch(aimPitch);
             
             ItemStack anchorItem = bot.getInventory().getStack(3);
-            bot.interactionManager.interactBlock(bot, world, anchorItem, Hand.MAIN_HAND, 
-                new BlockHitResult(closestAnchor.toCenterPos(), Direction.UP, closestAnchor, false));
+            final BlockPos explodeTarget = closestAnchor;
+            final ItemStack anchorStack = anchorItem;
+            queueNextTick(() -> bot.interactionManager.interactBlock(bot, world, anchorStack, Hand.MAIN_HAND,
+                new BlockHitResult(explodeTarget.toCenterPos(), Direction.UP, explodeTarget, false)));
             LOGGER.info("Crystal bot exploded existing anchor at {} (in search box)", closestAnchor);
             anchorCooldown = 1;
             return true;
         }
     }
     
-    private void placeAnchor() {
+    private void placeAnchor(BlockPos pos) {
         bot.getInventory().setSelectedSlot(3);
         bot.setCurrentHand(Hand.MAIN_HAND);
         
         // Aim at the block face where the anchor will be placed (block below anchor position)
         // This is the block that the anchor will be placed on top of
-        BlockPos aimPos = anchorPos.down();
+        BlockPos aimPos = pos.down();
         double dx = aimPos.getX() + 0.5 - bot.getX();
         double dy = aimPos.getY() + 0.5 - bot.getY();
         double dz = aimPos.getZ() + 0.5 - bot.getZ();
@@ -653,37 +692,37 @@ public class CrystalAction {
         ItemStack anchorItem = bot.getInventory().getStack(3);
         bot.interactionManager.interactBlock(bot, bot.getEntityWorld(), anchorItem, Hand.MAIN_HAND,
             new BlockHitResult(aimPos.toCenterPos(), Direction.UP, aimPos, false));
-        LOGGER.info("Crystal bot placed respawn anchor at {}", anchorPos);
+        LOGGER.info("Crystal bot placed respawn anchor at {}", pos);
     }
     
-    private void chargeAnchor() {
+    private void chargeAnchor(BlockPos pos) {
         bot.getInventory().setSelectedSlot(4);
         bot.setCurrentHand(Hand.MAIN_HAND);
         
-        double dx = anchorPos.getX() + 0.5 - bot.getX();
-        double dy = anchorPos.getY() + 0.5 - bot.getY();
-        double dz = anchorPos.getZ() + 0.5 - bot.getZ();
+        double dx = pos.getX() + 0.5 - bot.getX();
+        double dy = pos.getY() + 0.5 - bot.getY();
+        double dz = pos.getZ() + 0.5 - bot.getZ();
         float aimYaw = (float) Math.toDegrees(Math.atan2(dz, dx)) - 90.0f;
         float aimPitch = (float) Math.toDegrees(Math.atan2(-dy, Math.sqrt(dx * dx + dz * dz)));
         bot.setYaw(aimYaw);
         bot.setPitch(aimPitch);
         
-        if (bot.getEntityWorld().getBlockState(anchorPos).getBlock().equals(Blocks.RESPAWN_ANCHOR)) {
+        if (bot.getEntityWorld().getBlockState(pos).getBlock().equals(Blocks.RESPAWN_ANCHOR)) {
             ItemStack glowstoneItem = bot.getInventory().getStack(4);
             bot.interactionManager.interactBlock(bot, bot.getEntityWorld(), glowstoneItem, Hand.MAIN_HAND, 
-                new BlockHitResult(anchorPos.toCenterPos(), Direction.UP, anchorPos, false));
+                new BlockHitResult(pos.toCenterPos(), Direction.UP, pos, false));
             LOGGER.info("Crystal bot charged anchor directly with glowstone");
         }
     }
     
-    private void explodeAnchor() {
+    private void explodeAnchor(BlockPos pos) {
         bot.getInventory().setSelectedSlot(3);
         bot.setCurrentHand(Hand.MAIN_HAND);
         
         // Aim directly at the anchor to explode it
-        double dx = anchorPos.getX() + 0.5 - bot.getX();
-        double dy = anchorPos.getY() + 0.5 - bot.getY();
-        double dz = anchorPos.getZ() + 0.5 - bot.getZ();
+        double dx = pos.getX() + 0.5 - bot.getX();
+        double dy = pos.getY() + 0.5 - bot.getY();
+        double dz = pos.getZ() + 0.5 - bot.getZ();
         float aimYaw = (float) Math.toDegrees(Math.atan2(dz, dx)) - 90.0f;
         float aimPitch = (float) Math.toDegrees(Math.atan2(-dy, Math.sqrt(dx * dx + dz * dz)));
         bot.setYaw(aimYaw);
@@ -691,8 +730,8 @@ public class CrystalAction {
         
         ItemStack anchorItem = bot.getInventory().getStack(3);
         bot.interactionManager.interactBlock(bot, bot.getEntityWorld(), anchorItem, Hand.MAIN_HAND, 
-            new BlockHitResult(anchorPos.toCenterPos(), Direction.UP, anchorPos, false));
-        LOGGER.info("Crystal bot exploded anchor at {}", anchorPos);
+            new BlockHitResult(pos.toCenterPos(), Direction.UP, pos, false));
+        LOGGER.info("Crystal bot exploded anchor at {}", pos);
     }
     
     private void placeCrystalOnExistingObsidian(BlockPos obsidianPos, ServerPlayerEntity target) {
@@ -975,7 +1014,8 @@ public class CrystalAction {
 
             case 1:
                 if (dTabPos1 != null && dTabCooldown == 0) {
-                    placeAnchorAt(dTabPos1);
+                    BlockPos pos = dTabPos1;
+                    queueNextTick(() -> placeAnchorAt(pos));
                     dTabStep = 2;
                     dTabCooldown = 1;
                     LOGGER.info("D-tab - placed first anchor at {}", dTabPos1);
@@ -984,8 +1024,8 @@ public class CrystalAction {
 
             case 2:
                 if (dTabPos1 != null && dTabCooldown == 0) {
-                    anchorPos = dTabPos1;
-                    chargeAnchor();
+                    BlockPos pos = dTabPos1;
+                    queueNextTick(() -> chargeAnchor(pos));
                     dTabStep = 3;
                     dTabCooldown = 1;
                     LOGGER.info("D-tab - charged first anchor at {}", dTabPos1);
@@ -994,7 +1034,8 @@ public class CrystalAction {
 
             case 3:
                 if (dTabPos1 != null && dTabCooldown == 0) {
-                    explodeAnchorAt(dTabPos1);
+                    BlockPos pos = dTabPos1;
+                    queueNextTick(() -> explodeAnchorAt(pos));
                     dTabStep = 4;
                     dTabCooldown = 1;
                     LOGGER.info("D-tab - exploded first anchor at {}", dTabPos1);
@@ -1035,7 +1076,8 @@ public class CrystalAction {
 
             case 5:
                 if (dTabPos2 != null && dTabCooldown == 0) {
-                    placeAnchorAt(dTabPos2);
+                    BlockPos pos = dTabPos2;
+                    queueNextTick(() -> placeAnchorAt(pos));
                     dTabStep = 6;
                     dTabCooldown = 1;
                     LOGGER.info("D-tab - placed second anchor at {}", dTabPos2);
@@ -1044,8 +1086,8 @@ public class CrystalAction {
 
             case 6:
                 if (dTabPos2 != null && dTabCooldown == 0) {
-                    anchorPos = dTabPos2;
-                    chargeAnchor();
+                    BlockPos pos = dTabPos2;
+                    queueNextTick(() -> chargeAnchor(pos));
                     dTabStep = 7;
                     dTabCooldown = 1;
                     LOGGER.info("D-tab - charged second anchor at {}", dTabPos2);
@@ -1054,7 +1096,8 @@ public class CrystalAction {
 
             case 7:
                 if (dTabPos2 != null && dTabCooldown == 0) {
-                    explodeAnchorAt(dTabPos2);
+                    BlockPos pos = dTabPos2;
+                    queueNextTick(() -> explodeAnchorAt(pos));
                     dTabStep = 0;
                     dTabActive = false;
                     dTabPos1 = null;

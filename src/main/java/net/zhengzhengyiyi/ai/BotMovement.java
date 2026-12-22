@@ -76,6 +76,10 @@ public class BotMovement implements MovementBehavior {
     }
     
     public void moveTowards(ServerPlayerEntity target) {
+        if (botType.equals("crystal") && crystalMovement != null) {
+            crystalMovement.runQueuedActions();
+        }
+
         if (target == null || !target.isAlive()) {
             return;
         }

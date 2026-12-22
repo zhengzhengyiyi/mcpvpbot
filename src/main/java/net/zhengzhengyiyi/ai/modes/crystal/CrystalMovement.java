@@ -1,5 +1,8 @@
 package net.zhengzhengyiyi.ai.modes.crystal;
 
+import java.util.ArrayList;
+import java.util.List;
+
 import carpet.patches.EntityPlayerMPFake;
 import net.minecraft.item.Items;
 import net.minecraft.server.network.ServerPlayerEntity;
@@ -21,6 +24,24 @@ public class CrystalMovement {
     private BlockPos pendingPlacePos = null;
     private int pendingPlaceTimeout = 0;
 
+    // Actions planned this tick are stored here and executed on the next tick
+    private final List<Runnable> nextTickActions = new ArrayList<>();
+
+    private void queueNextTick(Runnable action) {
+        nextTickActions.add(action);
+    }
+
+    public void runQueuedActions() {
+        if (nextTickActions.isEmpty()) {
+            return;
+        }
+        List<Runnable> actions = new ArrayList<>(nextTickActions);
+        nextTickActions.clear();
+        for (Runnable action : actions) {
+            action.run();
+        }
+    }
+
     public CrystalMovement(EntityPlayerMPFake bot) {
         this.bot = bot;
     }
@@ -34,6 +55,8 @@ public class CrystalMovement {
     }
     
     public void moveTowards(ServerPlayerEntity target) {
+        runQueuedActions();
+
         if (target == null || !target.isAlive()) {
             return;
         }
@@ -53,10 +76,13 @@ public class CrystalMovement {
             double velY = vel != null ? vel.y : 0.0;
             
             if (!bot.isOnGround() && velY < 0 && pendingPlacePos != null && bot.getEntityWorld().isAir(pendingPlacePos)) {
-                bot.getInventory().setSelectedSlot(2);
-                bot.setCurrentHand(Hand.MAIN_HAND);
-                bot.interactionManager.interactBlock(bot, bot.getEntityWorld(), Items.OBSIDIAN.getDefaultStack(), Hand.MAIN_HAND,
-                        new net.minecraft.util.hit.BlockHitResult(pendingPlacePos.toCenterPos(), net.minecraft.util.math.Direction.UP, pendingPlacePos.down(), false));
+                BlockPos pos = pendingPlacePos;
+                queueNextTick(() -> {
+                    bot.getInventory().setSelectedSlot(2);
+                    bot.setCurrentHand(Hand.MAIN_HAND);
+                    bot.interactionManager.interactBlock(bot, bot.getEntityWorld(), Items.OBSIDIAN.getDefaultStack(), Hand.MAIN_HAND,
+                            new net.minecraft.util.hit.BlockHitResult(pos.toCenterPos(), net.minecraft.util.math.Direction.UP, pos.down(), false));
+                });
                 pendingPlaceAfterJump = false;
                 pendingPlacePos = null;
             }
@@ -117,7 +143,7 @@ public class CrystalMovement {
                 if (heightDiff > 1.2) {
                     // Obstacle too tall: jump and schedule obsidian placement only when falling.
                     if (bot.isOnGround()) {
-                        bot.jump();
+                        queueNextTick(() -> bot.jump());
                     }
 
                     // Determine the block position under the bot to place into when falling
@@ -127,10 +153,12 @@ public class CrystalMovement {
                     Vec3d vel = bot.getVelocity();
                     double velY = vel != null ? vel.y : 0.0;
                     if (!bot.isOnGround() && velY < 0 && bot.getEntityWorld().isAir(placePos)) {
-                        bot.getInventory().setSelectedSlot(2);
-                        bot.setCurrentHand(Hand.MAIN_HAND);
-                        bot.interactionManager.interactBlock(bot, bot.getEntityWorld(), Items.OBSIDIAN.getDefaultStack(), Hand.MAIN_HAND,
-                                new net.minecraft.util.hit.BlockHitResult(placePos.toCenterPos(), net.minecraft.util.math.Direction.UP, placePos.down(), false));
+                        queueNextTick(() -> {
+                            bot.getInventory().setSelectedSlot(2);
+                            bot.setCurrentHand(Hand.MAIN_HAND);
+                            bot.interactionManager.interactBlock(bot, bot.getEntityWorld(), Items.OBSIDIAN.getDefaultStack(), Hand.MAIN_HAND,
+                                    new net.minecraft.util.hit.BlockHitResult(placePos.toCenterPos(), net.minecraft.util.math.Direction.UP, placePos.down(), false));
+                        });
                     } else {
                         // Otherwise schedule placing once the bot starts falling
                         pendingPlaceAfterJump = true;
@@ -183,7 +211,7 @@ public class CrystalMovement {
         BlockPos feetPos = bot.getBlockPos();
         if (!bot.getEntityWorld().isAir(feetPos) && bot.isOnGround()) {
             // Feet are inside a solid block, jump to get out
-            bot.jump();
+            queueNextTick(() -> bot.jump());
         }
     }
     
